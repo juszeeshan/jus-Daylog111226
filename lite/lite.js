@@ -4,7 +4,7 @@
  * - "Saved ✓" is shown only after the server's answer proves it kept what we sent. Otherwise you see a red warning. */
 (function () {
   'use strict';
-  const CFG = window.APP_CONFIG || {}, API = String(CFG.API_URL || '').trim(), KEY = 'jd-lite-v1';
+  const CFG = window.APP_CONFIG || {}, API = String(CFG.LITE_API_URL || CFG.API_URL || '').trim()    // Lite can use its own, newer backend, KEY = 'jd-lite-v1';
   const BASE = 10, MAX = 30, EDIT_BACK = 14;
   const NAMES = ['Exercise', '2-litre water', '6-hour sleep on time', 'Skill development hour', 'Prayer', 'Read 20 minutes', 'Healthy meals', 'No junk food', 'Journal', 'Plan tomorrow'];
   const $ = (s) => document.querySelector(s);
