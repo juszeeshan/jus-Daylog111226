@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const CFG = window.APP_CONFIG || {}, API = String(CFG.LITE_API_URL || CFG.API_URL || '').trim(), KEY = 'jd-lite-v1';   // Lite can use its own, newer backend
-  const BASE = 10, MAX = 30, EDIT_BACK = 14;
+  const BASE = 10, MAX = 30, FIRST_DAY = '2020-01-01';
   const NAMES = ['Exercise', '2-litre water', '6-hour sleep on time', 'Skill development hour', 'Prayer', 'Read 20 minutes', 'Healthy meals', 'No junk food', 'Journal', 'Plan tomorrow'];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,7 +22,7 @@
   /* ---------- state ---------- */
   const fresh = () => ({ token: '', name: '', tasks: NAMES.map((name, i) => ({ id: 't' + (i + 1), name })), tT: 0, days: {}, dirty: [], tasksDirty: false, lastOk: 0, goal: 3, log: [] });
   let S = (() => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.tasks ? Object.assign(fresh(), s) : fresh(); } catch (e) { return fresh(); } })();
-  const ui = { tab: 'today', date: today(), err: '', busy: false, login: { mode: 'login', msg: '' } };
+  const ui = { tab: 'today', date: today(), month: today().slice(0, 7), err: '', busy: false, login: { mode: 'login', msg: '' } };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage blocked: still works until closed */ } };
   const log = (m) => { S.log.push(clock(Date.now()) + ' ' + m); S.log = S.log.slice(-40); save(); const p = $('#log'); if (p) p.textContent = S.log.slice(-15).join('\n'); };
   const softRender = () => { const a = document.activeElement; if (a && /INPUT|SELECT/.test(a.tagName) && a.id !== 'loginform') paintStatus(); else render(); };
@@ -87,20 +87,26 @@
   /* ---------- views ---------- */
   const statusText = () => !S.token ? '' : ui.err ? '⚠ ' + ui.err : syncing || S.dirty.length || S.tasksDirty ? 'Saving…' : S.lastOk ? 'Saved ✓ ' + clock(S.lastOk) : 'Connecting…';
   function paintStatus() { const el = $('#sync'); if (el) { el.textContent = statusText(); el.classList.toggle('bad', !!ui.err); } }
-  const editable = (d) => d <= today() && d >= addDays(today(), -EDIT_BACK);
+  const editable = (d) => d <= today() && d >= FIRST_DAY;         // any past day can be filled in, weeks or months back
 
   function todayView() {
-    const d = ui.date, ids = doneIds(d), n = S.tasks.length, ed = editable(d);
-    return `<div class="card"><div class="top"><button class="btn sec small" data-go="-1" aria-label="Previous day">‹</button><div style="text-align:center"><b>${esc(pretty(d))}</b>${d === today() ? '<div class="muted">Today</div>' : ''}</div><button class="btn sec small" data-go="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>`
+    const d = ui.date, ids = doneIds(d), n = S.tasks.length, ed = editable(d), old = oldFound();
+    return (old.days ? `<div class="card" style="border-color:var(--accent)"><b>Found ${old.days} days of ticks from the old app on this phone</b><p class="muted" style="margin:4px 0 8px">These were saved on this phone and may be newer than the server. Adding them never removes a tick.</p><button class="btn small" data-act="import">Add them to Lite</button></div>` : '')
+      + `<div class="card"><div class="top"><button class="btn sec small" data-go="-1" aria-label="Previous day">‹</button><div style="text-align:center"><b>${esc(pretty(d))}</b>${d === today() ? '<div class="muted">Today</div>' : ''}</div><button class="btn sec small" data-go="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>`
       + `<div style="text-align:center;margin:8px 0">${starsHtml(stars(d))}</div><div class="bar"><i style="width:${Math.min(100, ids.length / n * 100)}%"></i></div><p class="muted" style="text-align:center;margin:6px 0 0">${ids.length} of ${n} done · 🔥 ${streak()} day streak (goal ${S.goal}★)</p></div>`
-      + `<div class="card">${S.tasks.map((t) => `<label class="row"><input type="checkbox" data-tick="${t.id}" ${ids.includes(t.id) ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>${esc(t.name)}</span></label>`).join('')}${ed ? '' : '<p class="muted">This day is read-only (older than ' + EDIT_BACK + ' days).</p>'}</div>`;
+      + `<div class="card">${S.tasks.map((t) => `<label class="row"><input type="checkbox" data-tick="${t.id}" ${ids.includes(t.id) ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>${esc(t.name)}</span></label>`).join('')}</div>`
+      + `<div class="card"><label class="f">Missed a day? Jump to any date<input type="date" id="jump" min="${FIRST_DAY}" max="${today()}" value="${d}"></label></div>`;
   }
   function historyView() {
-    const T = today(), start = addDays(T, -((parse(T).getDay() + 6) % 7) - 28), cells = [];       // 5 weeks, Monday first
-    for (let i = 0; i < 35; i++) { const d = addDays(start, i); if (d > T) break; cells.push(d); }
-    const week = []; for (let i = 0; i < 7; i++) week.push(stars(addDays(T, -i)));
-    return `<h2>Last 5 weeks</h2><div class="card"><div class="grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<div class="muted" style="text-align:center">${x}</div>`).join('')}${cells.map((d) => `<button class="cell s${stars(d)} ${d === T ? 'today' : ''} ${d === ui.date ? 'sel' : ''}" data-open="${d}">${parse(d).getDate()}<small>${doneIds(d).length ? stars(d) + '★' : ''}</small></button>`).join('')}</div><p class="muted">Tap a day to open it. Darker green = more stars.</p></div>`
-      + `<div class="card"><b>This week</b><p class="muted" style="margin:4px 0 0">Average ${(week.reduce((a, b) => a + b, 0) / 7).toFixed(1)}★ a day · current streak ${streak()} days</p></div>`;
+    const T = today(), [y, m] = ui.month.split('-').map(Number), first = ui.month + '-01', lead = (parse(first).getDay() + 6) % 7, dim = new Date(y, m, 0).getDate(), cells = [];
+    for (let i = 0; i < lead; i++) cells.push('');
+    for (let i = 1; i <= dim; i++) cells.push(ui.month + '-' + String(i).padStart(2, '0'));
+    const title = parse(first).toLocaleDateString([], { month: 'long', year: 'numeric' }), days = cells.filter((d) => d && d <= T), avg = days.length ? days.reduce((a, d) => a + stars(d), 0) / days.length : 0;
+    return `<div class="card"><div class="top"><button class="btn sec small" data-month="-1" aria-label="Previous month">‹</button><b>${esc(title)}</b><button class="btn sec small" data-month="1" aria-label="Next month" ${ui.month >= T.slice(0, 7) ? 'disabled' : ''}>›</button></div><div class="grid" style="margin-top:10px">`
+      + ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<div class="muted" style="text-align:center">${x}</div>`).join('')
+      + cells.map((d) => !d ? '<span></span>' : `<button class="cell s${stars(d)} ${d === T ? 'today' : ''} ${d === ui.date ? 'sel' : ''}" data-open="${d}" ${d > T ? 'disabled style="opacity:.3"' : ''}>${parse(d).getDate()}<small>${doneIds(d).length ? stars(d) + '★' : ''}</small></button>`).join('')
+      + `</div><p class="muted">Tap any day to open it and tick what you did. Works for any month, even a year back.</p></div>`
+      + `<div class="card"><b>${esc(title)}</b><p class="muted" style="margin:4px 0 0">Average ${avg.toFixed(1)}★ a day · current streak ${streak()} days</p></div>`;
   }
   function tasksView() {
     const N = S.tasks.length;
@@ -110,7 +116,7 @@
   }
   function settingsView() {
     return `<h2>Settings</h2><div class="card"><b>Sync</b><p class="muted" id="syncline">${esc(statusText())}</p><button class="btn small" data-act="sync">Sync now</button> <button class="btn sec small" data-act="check">Check server</button><p class="muted" id="checkout"></p></div>`
-      + `<div class="card"><label class="f">Daily star goal<select id="goal">${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${S.goal === g ? 'selected' : ''}>${g} ★ = ${g * 2} tasks</option>`).join('')}</select></label>`
+      + `<div class="card"><b>Old app on this phone</b><p class="muted" id="oldline">${oldFound().days ? oldFound().days + ' days of ticks found.' : 'Nothing found (or already added).'}</p><button class="btn sec small" data-act="import">Add old-app ticks</button></div><div class="card"><label class="f">Daily star goal<select id="goal">${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${S.goal === g ? 'selected' : ''}>${g} ★ = ${g * 2} tasks</option>`).join('')}</select></label>`
       + `<button class="btn sec small" data-act="theme">Switch light / dark</button> <button class="btn sec small" data-act="backup">Download backup</button></div>`
       + `<div class="card"><b>Recent activity</b><pre id="log">${esc(S.log.slice(-15).join('\n') || 'Nothing yet')}</pre></div>`
       + `<div class="card"><div class="muted">Signed in as ${esc(S.name || '')}</div><button class="btn sec" data-act="logout" style="margin-top:8px">Log out</button></div>`;
@@ -135,14 +141,16 @@
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
     if (ds.tab) { ui.tab = ds.tab; render(); return; }
+    if (ds.month) { const [y, m] = ui.month.split('-').map(Number), d = new Date(y, m - 1 + Number(ds.month), 1), mm = iso(d).slice(0, 7); if (mm <= today().slice(0, 7)) { ui.month = mm; render(); } return; }
     if (ds.go) { const d = addDays(ui.date, Number(ds.go)); if (d <= today()) { ui.date = d; render(); } return; }
-    if (ds.open) { ui.date = ds.open; ui.tab = 'today'; render(); return; }
+    if (ds.open) { ui.date = ds.open; ui.month = ds.open.slice(0, 7); ui.tab = 'today'; render(); return; }
     if (ds.move) { const [id, dir] = ds.move.split('|'), i = S.tasks.findIndex((t) => t.id === id), j = i + Number(dir); if (j >= 0 && j < S.tasks.length) { const a = S.tasks.slice(); [a[i], a[j]] = [a[j], a[i]]; S.tasks = a; touchTasks(); render(); } return; }
     if (ds.del) { const t = S.tasks.find((x) => x.id === ds.del); if (t && S.tasks.length > BASE && confirm('Remove "' + t.name + '"? Its past ticks stop counting.')) { S.tasks = S.tasks.filter((x) => x.id !== ds.del); touchTasks(); render(); } return; }
     if (ds.add !== undefined) { const id = NEWID(); if (!id) { toast('No free task slot left'); return; } S.tasks.push({ id, name: 'Task ' + (S.tasks.length + 1) }); touchTasks(); render(); const ins = document.querySelectorAll('[data-name]'); const l = ins[ins.length - 1]; if (l) { l.focus(); l.select(); } return; }
     switch (ds.act) {
       case 'sync': tries = 0; ui.err = ''; await sync(); break;
       case 'check': await check(); break;
+      case 'import': importOld(); break;
       case 'theme': { const t = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches) ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('jd-lite-theme', t); } catch (x) { /* ignore */ } break; }
       case 'backup': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ tasks: S.tasks, days: S.days }, null, 1)], { type: 'application/json' })); a.download = 'jus-daylog-backup-' + today() + '.json'; a.click(); break; }
       case 'mode': ui.login.mode = ui.login.mode === 'login' ? 'register' : 'login'; ui.login.msg = ''; render(); break;
@@ -153,6 +161,7 @@
     const t = e.target;
     if (t.dataset.tick) { const d = ui.date; if (!editable(d)) return; touchDay(d, (x) => { const s = new Set(x.done); if (t.checked) s.add(t.dataset.tick); else s.delete(t.dataset.tick); x.done = S.tasks.map((k) => k.id).filter((k) => s.has(k)); }); log((t.checked ? 'tick ' : 'untick ') + t.dataset.tick + ' ' + d); render(); queueSync(); }
     else if (t.dataset.name) { const task = S.tasks.find((x) => x.id === t.dataset.name); if (task) { task.name = t.value.trim().slice(0, 40) || task.name; touchTasks(); render(); } }
+    else if (t.id === 'jump') { if (/^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value <= today() && t.value >= FIRST_DAY) { ui.date = t.value; ui.month = t.value.slice(0, 7); render(); } }
     else if (t.id === 'goal') { S.goal = Number(t.value); save(); }
   });
   document.addEventListener('submit', async (e) => {
@@ -166,6 +175,25 @@
     if (g.ok) { S.tasks = g.data.tasks.length ? g.data.tasks : S.tasks; S.tT = g.data.tT || 0; Object.keys(g.data.days).forEach((d) => { if (S.dirty.includes(d)) return; S.days[d] = { done: g.data.days[d].done, t: g.data.days[d].t }; }); S.lastOk = Date.now(); log('signed in, loaded ' + Object.keys(g.data.days).length + ' days'); } else { ui.err = g.error || ''; }
     ui.login.msg = ''; save(); render(); queueSync(200);
   });
+  /* The old app keeps its ticks in this phone's storage (same address, so Lite may read it). Offer them; never remove a tick. */
+  function oldLocal() {
+    const days = {};
+    ['jus-daylog-v1', 'jus-daylog-v1-backup'].forEach((k) => { try { const o = JSON.parse(localStorage.getItem(k)); if (o && o.logs) Object.keys(o.logs).forEach((d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(d) && Array.isArray(o.logs[d])) days[d] = Array.from(new Set((days[d] || []).concat(o.logs[d]))); }); } catch (e) { /* not there */ } });
+    return days;
+  }
+  function oldFound() {                                                                 // days where the old app has ticks that Lite does not
+    const o = oldLocal(); let days = 0, ticks = 0;
+    Object.keys(o).forEach((d) => { const have = new Set(doneIds(d)), add = o[d].filter((id) => S.tasks.some((t) => t.id === id) && !have.has(id)); if (add.length) { days++; ticks += add.length; } });
+    return { days, ticks };
+  }
+  function importOld() {
+    const o = oldLocal(); let days = 0, ticks = 0;
+    Object.keys(o).forEach((d) => {
+      const have = new Set(doneIds(d)), add = o[d].filter((id) => S.tasks.some((t) => t.id === id) && !have.has(id)); if (!add.length) return;
+      touchDay(d, (e) => { const set = new Set(e.done.concat(add)); e.done = S.tasks.map((t) => t.id).filter((id) => set.has(id)); }); days++; ticks += add.length;
+    });
+    log('imported from old app: ' + ticks + ' ticks on ' + days + ' days'); toast(days ? 'Added ' + ticks + ' ticks on ' + days + ' days' : 'Nothing new to add'); render(); if (days) queueSync(200);
+  }
   async function check() {                                                                  // plain answer: does the server hold what this phone shows?
     const out = $('#checkout'); const say = (t) => { if (out) out.textContent = t; log('check: ' + t); };
     say('Checking…'); const g = await api('liteLoad'); if (!g.ok) { say('Could not reach the server: ' + (g.error || g.code)); return; }
