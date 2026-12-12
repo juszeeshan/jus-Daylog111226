@@ -5,7 +5,7 @@
 window.APP_CONFIG = {
   API_URL: "https://script.google.com/macros/s/AKfycbwBiV1Xv352yu55mxtXB0eQlS7U0-gHagfSll--DHKb2SODUXFeU7R4GTseHLLs7qV1/exec",
   // Jus Daylog LITE only: the Web app URL of the NEW backend (Backend.gs). Leave empty to use API_URL above.
-  LITE_API_URL: "",
+  LITE_API_URL: "https://script.google.com/macros/s/AKfycbwkbdDc3_Qd7UazPYCdy7IUU2ycAunwAoaYsieQMEwJhRD94xrrmOrvO_QeR8kQwuar/exec",
   // Optional: "Continue with Google". Paste an OAuth Web client ID (see docs/BACKEND-SETUP.md, section Google sign-in). Leave empty to hide the button.
   GOOGLE_CLIENT_ID: "",
   // Phone notifications (see docs/PUSH-SETUP.md). Firebase web app config + Web Push key.
