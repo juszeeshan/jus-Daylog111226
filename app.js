@@ -12,7 +12,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 
 const CFG = window.APP_CONFIG || {};
 const API = String(CFG.API_URL || '').trim();
-const VERSION = '2026-12-05 · clean-8';
+const VERSION = '2026-12-05 · clean-9';
 const KEY = 'jus-daylog-v1';               // storage key: unchanged, so existing people keep their data
 const EDIT_DAYS = 7;                        // the server accepts edits for today and the 6 days before
 const MAX_TASKS = 30, BASE_TASKS = 10;   // stars are always counted out of 10 tasks; any extra tasks are bonus
@@ -400,6 +400,7 @@ function settingsView() {
     + '<div id="push-slot"></div>'
     + `<section class="card"><b>Reminders</b><p class="muted">${isDemo() ? 'Reminders by e-mail need the Google backend. ' : 'Reminders are sent by your Google script even when the app is closed. '}Turn on <b>Phone notifications</b> above (if shown) to get them like any other app. Otherwise the browser can only remind you while the app is open.</p>`
     + `<button class="btn secondary" id="notif" ${notif === 'unsupported' ? 'disabled' : ''}>${notif === 'granted' ? '🔔 Browser notifications on' : notif === 'denied' ? '🔕 Blocked in browser settings' : 'Allow browser notifications'}</button></section>`
+    + `<section class="card"><h3 style="margin:0 0 6px">Try Jus Daylog Lite</h3><p class="muted">A simpler version with its own, verified saving. It can add the ticks stored on this phone and fill in any past day.</p><a class="btn" href="${ROOT_URL}lite/index.html">Open Lite</a></section>`
     + diagCard()
     + `<section class="card"><b>Account</b><p class="muted">${esc(p.identifier || 'Local demo account')}</p><div class="stack">${isDemo() ? '<button class="btn secondary" id="reset-demo">Reset demo data</button>' + (API ? '<button class="btn" id="leave-demo">Create account / sign in</button>' : '') : '<button class="btn secondary" id="logout">Log out</button>'}</div></section>`;
 }
