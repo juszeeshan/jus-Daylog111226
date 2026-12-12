@@ -12,9 +12,10 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 
 const CFG = window.APP_CONFIG || {};
 const API = String(CFG.API_URL || '').trim();
-const VERSION = '2026-12-05 · clean-5';
+const VERSION = '2026-12-05 · clean-6';
 const KEY = 'jus-daylog-v1';               // storage key: unchanged, so existing people keep their data
 const EDIT_DAYS = 7;                        // the server accepts edits for today and the 6 days before
+const MAX_TASKS = 30, BASE_TASKS = 10;   // stars are always counted out of 10 tasks; any extra tasks are bonus
 const TASK_MAX = Number(CFG.TASK_NAME_MAX) || 40;   // the Apps Script allows 40 characters (see UPGRADE.md to raise it)
 const DEFAULT_NAMES = ['Exercise', '2-litre water', '6-hour sleep on time', 'Skill development hour', 'Prayer',
   'Read 20 minutes', 'Healthy meals', 'No junk food', 'Journal', 'Plan tomorrow'];
@@ -36,7 +37,7 @@ function loadState() {
   const base = freshState();
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && s.profile && Array.isArray(s.tasks) && s.tasks.length === 10) {
+    if (s && s.profile && Array.isArray(s.tasks) && s.tasks.length >= 10 && s.tasks.length <= MAX_TASKS) {
       let logs = s.logs || {}; try { const bk = JSON.parse(localStorage.getItem(KEY + '-backup')); if (bk && bk.logs) { logs = Object.assign({}, logs); Object.keys(bk.logs).forEach((d) => { const m = new Set([...(logs[d] || []), ...bk.logs[d]]); logs[d] = [...m]; }); } } catch (e) { /* ignore */ }
       return Object.assign(base, { token: s.token || '', tasks: s.tasks, logs, extra: s.extra || {}, dirty: Array.isArray(s.dirty) ? s.dirty : [], ops: s.ops || {},
         profile: Object.assign(base.profile, s.profile) });
@@ -58,13 +59,14 @@ let tCache = { at: 0, v: '' };
 function today() { const n = Date.now(); if (n - tCache.at > 1000) tCache = { at: n, v: L.todayIn(state.profile.tz) }; return tCache.v; }
 const startDate = () => state.profile.startDate || today();
 const goal = () => Math.min(5, Math.max(1, Number(state.profile.goalStars) || 3));
-const doneOf = (d) => (state.logs[d] || []).length;
-const starsFor = (d) => starsOf(doneOf(d), state.tasks.length);
+const doneIds = (d) => (state.logs[d] || []).filter((id) => state.tasks.some((t) => t.id === id));   // ticks of tasks that still exist
+const doneOf = (d) => doneIds(d).length;
+const starsFor = (d) => starsOf(doneOf(d), BASE_TASKS);
 /* per-day amounts and notes: state.extra[date][taskId] = { v: amount, n: note }; partial credit = amount / target for tasks that have a target */
 const cleanExtra = (o) => { const out = {}; state.tasks.forEach((t) => { const e = o && o[t.id]; if (!e) return; const x = {}; if (e.v !== undefined && e.v !== null && e.v !== '' && isFinite(Number(e.v))) x.v = Number(e.v); const n = String(e.n || '').trim().slice(0, 200); if (n) x.n = n; if (x.v !== undefined || x.n) out[t.id] = x; }); return out; };
 const extraOf = (d, id) => (state.extra[d] && state.extra[d][id]) || {};
 const creditOf = (d, t) => { if ((state.logs[d] || []).includes(t.id)) return 1; const e = extraOf(d, t.id); return t.target > 0 && e.v > 0 ? Math.min(1, e.v / t.target) : 0; };
-const scoreFor = (d) => Math.round(state.tasks.reduce((a, t) => a + creditOf(d, t), 0) * 5 / (state.tasks.length || 10) * 10) / 10;
+const scoreFor = (d) => Math.min(5, Math.round(state.tasks.reduce((a, t) => a + creditOf(d, t), 0) * 5 / BASE_TASKS * 10) / 10);
 const hasPartial = (d) => state.tasks.some((t) => { const c = creditOf(d, t); return c > 0 && c < 1; });
 const fmtNum = (v) => (v === undefined || v === null || v === '' ? '' : String(Math.round(Number(v) * 100) / 100));
 const editable = (d) => d <= today() && d >= addDays(today(), -(EDIT_DAYS - 1)) && d >= startDate();
@@ -190,7 +192,7 @@ function applyServerState(st, since) {
     if (JSON.stringify(merged) !== JSON.stringify(cleanExtra(srv))) { log('server copy of ' + d + ' lacks notes - sending again'); if (!state.dirty.includes('day:' + d)) state.dirty.push('day:' + d); needResend = true; }
   });
   state.extra = ex;
-  if (!mine('tasks') && st.tasks && st.tasks.length === 10) state.tasks = st.tasks;
+  if (!mine('tasks') && st.tasks && st.tasks.length >= 10 && st.tasks.length <= MAX_TASKS) state.tasks = st.tasks;
   const server = Object.assign({}, freshState().profile, st.profile);
   state.profile = mine('settings') ? Object.assign(server, state.profile, { username: server.username, identifier: server.identifier, type: server.type }) : server;
   tCache.at = 0; persist();
@@ -229,7 +231,7 @@ function taskRow(t, d, ed, mark) {
     + '</div>';
 }
 function todayCard() {
-  const T = today(), done = state.logs[T] || [], n = state.tasks.length;
+  const T = today(), done = doneIds(T), n = state.tasks.length;
   return `<section class="card daily-task-card"><div class="top"><div><b>Today's To-Do</b><div class="muted">${done.length} of ${n} completed · ${n - done.length} remaining${hasPartial(T) ? ` · score ${scoreFor(T)}★` : ''}</div></div>`
     + `<button class="btn secondary small" data-tab="tasks">Edit tasks</button></div><div class="progress"><i style="width:${done.length / n * 100}%"></i></div>`
     + `<div class="daily-task-list">${state.tasks.map((t) => taskRow(t, T, editable(T))).join('')}</div></section>`;
@@ -241,7 +243,7 @@ function overviewCard() {
     + `<div class="stat"><b>${myStreak()} 🔥</b><span class="muted">Current star streak</span></div>`
     + `<div class="stat"><b>${L.bestStreak(state.logs, goal())} 🏆</b><span class="muted">Best streak</span></div>`
     + `<div class="stat"><b>${s.five} ⭐</b><span class="muted">5-star days</span></div>`
-    + `<div class="muted" style="font-size:12px">Daily goal: ${goal()} ★ = ${Math.ceil(goal() * state.tasks.length / 5)} tasks</div></section>`;
+    + `<div class="muted" style="font-size:12px">Daily goal: ${goal()} ★ = ${goal() * 2} tasks</div></section>`;
 }
 
 // Monthly bars + the 52 week squares (each coloured red → green by the % of tasks done that week).
@@ -269,13 +271,13 @@ function summariesCard() {
 
 // One day's checklist. For a finished day it also says what was done and what was missed.
 function panel(d) {
-  const done = state.logs[d] || [], n = state.tasks.length, T = today(), ed = editable(d), start = startDate(), past = d < T && d >= start;
+  const done = doneIds(d), n = state.tasks.length, T = today(), ed = editable(d), start = startDate(), past = d < T && d >= start;
   const label = parseISO(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   let note;
   if (d > T) note = 'This day has not started yet.';
   else if (d < start) note = 'Before your tracking start date.';
   else if (past) note = `<span class="ok">✓ ${done.length} done</span> · <span class="bad">✗ ${n - done.length} missed</span>`;
-  else note = `Goal ${goal()}★ = ${Math.ceil(goal() * n / 5)} tasks`;
+  else note = `Goal ${goal()}★ = ${goal() * 2} tasks`;
   const mark = (id) => done.includes(id) ? '<span style="color:var(--green)">✓</span>' : past ? '<span class="bad">✗</span>' : '<span style="color:var(--muted)">○</span>';
   return `<section class="card" id="day-panel"><div class="top"><div><b>${esc(label)}${d === T ? ' · Today' : ''}</b><div class="muted">${starsHtml(starsFor(d))}${hasPartial(d) ? ` ${scoreFor(d)}★` : ''} · ${ed ? 'Editable' : 'Read only'}</div></div><span class="pill">${done.length}/${n}</span></div>`
     + `<div class="progress"><i style="width:${done.length / n * 100}%"></i></div><p class="muted sum">${note}${!ed && d <= T && d >= start ? ` · only the last ${EDIT_DAYS} days can be edited` : ''}</p>`
@@ -288,7 +290,7 @@ function wheelView() {
   return `<div class="top"><h2>Annual planner</h2><div class="cyclenav"><button class="btn secondary small" data-year="-1" aria-label="Previous year">‹</button> <b>${esc(cycleLabel())}</b> <button class="btn secondary small" data-year="1" aria-label="Next year">›</button></div></div>`
     + `<section class="card"><div class="wheel-wrap" id="zoomwrap"><div class="zoomlayer" id="zoomlayer" style="${W.zoomStyle()}">${W.svg({ logs: state.logs, tasks: state.tasks, today: T, start: startDate(), cycleYear: cycleYear(), startMonth: startMonth(), selected: ui.selected, label: cycleLabel() })}</div>`
     + `<div class="zoomctl"><button data-zoom="1" aria-label="Zoom in">+</button><button data-zoom="-1" aria-label="Zoom out">−</button><button data-zoom="0" aria-label="Reset zoom">⟲</button><button class="home" data-home="1" aria-label="Back to today" title="Back to today">⌂</button></div></div>${LEGEND}`
-    + '<p class="muted" style="text-align:center;font-size:12px;margin:6px 0 0">Each day is 10 lines (outermost = task 1). Tap a day to open it. ⌂ returns to today.</p></section>'
+    + '<p class="muted" style="text-align:center;font-size:12px;margin:6px 0 0">Each day is ${state.tasks.length} lines (outermost = task 1). Tap a day to open it. ⌂ returns to today.</p></section>'
     + (other ? panel(ui.selected) : '')                               // a tapped day opens right under the wheel
     + `<div class="dashboard-top">${todayCard()}${overviewCard()}</div>` + summariesCard();
 }
@@ -306,7 +308,8 @@ function monthView() {
 }
 
 function tasksView() {
-  return `<h2>Your 10 daily tasks</h2><p class="muted">Rename any task (up to ${TASK_MAX} characters). Your history stays attached to its slot. Add a <b>target</b> (for example 2000 steps) and you can enter what you really did: 1500 of 2000 counts as 0.75 of a task in your score.</p><section class="card">${state.tasks.map((t, i) => `<div class="field-row"><span>Task ${i + 1}</span><input maxlength="${TASK_MAX}" data-rename="${t.id}" value="${esc(t.name)}"><div class="counter${t.name.length >= TASK_MAX ? ' max' : ''}" data-counter="${t.id}">${t.name.length}/${TASK_MAX}</div></div><div class="field-row target-row"><span></span><input type="number" inputmode="decimal" min="0" step="any" data-target="${t.id}" value="${esc(fmtNum(t.target))}" placeholder="Target (optional)"><input maxlength="12" data-unit="${t.id}" value="${esc(t.unit || '')}" placeholder="unit"></div>`).join('')}</section>`;
+  const N = state.tasks.length;
+  return `<h2>Your ${N} daily tasks</h2><p class="muted">Rename, reorder (▲ ▼), add or remove tasks (${BASE_TASKS} to ${MAX_TASKS}). Stars are counted out of ${BASE_TASKS}: every 2 tasks done = 1 ★, so tasks beyond ${BASE_TASKS} are bonus. A task keeps its history when you move it. Add a <b>target</b> (for example 2000 steps) and you can enter what you really did: 1500 of 2000 counts as 0.75 of a task in your score.</p><section class="card">${state.tasks.map((t, i) => `<div class="field-row"><span>${i + 1}</span><input maxlength="${TASK_MAX}" data-rename="${t.id}" value="${esc(t.name)}"><div class="counter${t.name.length >= TASK_MAX ? ' max' : ''}" data-counter="${t.id}">${t.name.length}/${TASK_MAX}</div></div><div class="field-row target-row"><span></span><input type="number" inputmode="decimal" min="0" step="any" data-target="${t.id}" value="${esc(fmtNum(t.target))}" placeholder="Target (optional)"><input maxlength="12" data-unit="${t.id}" value="${esc(t.unit || '')}" placeholder="unit"><div class="task-ctl"><button class="btn secondary small" data-move="${t.id}|-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="btn secondary small" data-move="${t.id}|1" aria-label="Move down" ${i === N - 1 ? 'disabled' : ''}>▼</button>${N > BASE_TASKS ? `<button class="btn secondary small" data-del-task="${t.id}" aria-label="Remove task">✕</button>` : ''}</div></div>`).join('')}</section>${N < MAX_TASKS ? '<button class="btn" id="add-task" style="margin-top:12px;width:100%">+ Add a task</button>' : ''}`;
 }
 
 /* friends */
@@ -321,7 +324,7 @@ function friendsView() {
   let h = '<h2>Friends & streaks</h2>';
   if (!p.username) h += '<section class="card"><b>Pick your username</b><p class="muted">Friends find you by it. 3–20 letters, numbers or underscore.</p><form id="username-form" class="inline"><input name="username" maxlength="20" autocapitalize="none" autocomplete="off" placeholder="e.g. ravi_24" required><button class="btn">Save</button></form></section>';
   else {
-    h += `<section class="card"><div class="top"><div><b>@${esc(p.username)}</b><div class="muted">Goal ${goal()}★ = ${Math.ceil(goal() * state.tasks.length / 5)} tasks a day</div></div><button class="btn secondary small" id="invite">Invite</button></div></section>`;
+    h += `<section class="card"><div class="top"><div><b>@${esc(p.username)}</b><div class="muted">Goal ${goal()}★ = ${goal() * 2} tasks a day</div></div><button class="btn secondary small" id="invite">Invite</button></div></section>`;
     h += `<section class="card"><b>Add a friend</b><form id="friend-form" class="inline"><input name="username" minlength="3" maxlength="20" pattern="[a-zA-Z0-9_@]+" placeholder="their username" value="${esc(ui.addPrefill)}" autocapitalize="none" autocomplete="off" required><button class="btn">Send request</button></form>`
       + `<button class="btn secondary" id="contacts" style="margin-top:8px">📇 Find friends from my contacts</button><p class="muted" style="font-size:12px">Contact matching works in supported browsers (Chrome on Android). Only the contacts you pick are sent.</p>`
       + ui.matches.map((m) => `<div class="friend"><div><b>${esc(m.name)}</b><div class="muted">@${esc(m.username)}</div></div><button class="btn small" data-friend-add="${esc(m.username)}">Add</button></div>`).join('') + '</section>';
@@ -376,7 +379,7 @@ function settingsView() {
     + `<section class="card"><b>Theme</b><div class="swatches" style="margin-top:8px"><button class="swatch" data-theme="light" aria-pressed="${mode === 'light'}">☀️ Light</button><button class="swatch" data-theme="dark" aria-pressed="${mode === 'dark'}">🌙 Matte dark</button></div></section>`
     + `<section class="card"><label class="field">Name<input id="p-name" maxlength="60" value="${esc(p.name)}"></label><label class="field">Email (for reminders)<input id="p-email" type="email" value="${esc(p.email || '')}" placeholder="you@example.com"></label>`
     + (isDemo() ? '' : `<label class="field">Username<input id="p-username" value="${esc(p.username || '')}" maxlength="20" autocapitalize="none"></label>`)
-    + `<label class="field">Daily star goal<select id="p-goal">${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${goal() === g ? 'selected' : ''}>${g} ★ = ${Math.ceil(g * n / 5)} of ${n} tasks</option>`).join('')}</select></label>`
+    + `<label class="field">Daily star goal<select id="p-goal">${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${goal() === g ? 'selected' : ''}>${g} ★ = ${g * 2} of ${n} tasks</option>`).join('')}</select></label>`
     + `<label class="field">Tracking starts<input type="date" id="p-start" value="${esc(p.startDate)}" max="${today()}"></label>`
     + `<label class="field">Year starts in<select id="p-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${startMonth() === i + 1 ? 'selected' : ''}>${new Date(2020, i, 1).toLocaleString(undefined, { month: 'long' })}</option>`).join('')}</select></label>`
     + `<label class="day-row"><input id="p-discover" type="checkbox" ${p.discoverable ? 'checked' : ''}> Let people who have my number/email in their contacts find me</label>`
@@ -392,7 +395,7 @@ function settingsView() {
 }
 
 function daylogView() {
-  const T = today(), n = state.tasks.length, d = doneOf(T), s = starsOf(d, n);
+  const T = today(), n = state.tasks.length, d = doneOf(T), s = starsOf(d, BASE_TASKS);
   return `<section class="card" style="text-align:center"><h2 style="margin:0">Today</h2><div style="font-size:42px;font-weight:800">${d}/${n}</div><div style="font-size:24px">${starsHtml(s)}</div>`
     + `<p>Goal ${goal()}★ · 🔥 ${myStreak()} day streak</p><div class="progress"><i style="width:${d / n * 100}%"></i></div></section>`
     + `<section class="card"><b>Last 7 days</b><div class="day-strip" style="margin-top:8px">${Array.from({ length: 7 }, (_, i) => { const x = addDays(T, i - 6); return `<button class="chip ${x === ui.selected ? 'sel' : ''}" data-select="${x}"><b>${starsFor(x)}★</b>${x.slice(8)}/${x.slice(5, 7)}</button>`; }).join('')}</div></section>`
@@ -539,6 +542,31 @@ function setExtra(d, id, patch) {                                   // amount / 
   }
   log('note/amount ' + id + ' on ' + d); queue('day:' + d);
 }
+function usedTaskIds() {
+  const used = new Set(state.tasks.map((t) => t.id));                // an id that ever had history is never reused, so old ticks do not come back
+  Object.values(state.logs).forEach((a) => (a || []).forEach((x) => used.add(x)));
+  Object.values(state.extra).forEach((o) => Object.keys(o || {}).forEach((x) => used.add(x)));
+  return used;
+}
+function addTask() {
+  if (state.tasks.length >= MAX_TASKS) return;
+  const used = usedTaskIds(); let k = 1; while (used.has('t' + k) && k <= MAX_TASKS) k++;
+  if (k > MAX_TASKS) { toast('No free task slot left. Remove a task you never used first.'); return; }
+  state.tasks.push({ id: 't' + k, name: 'Task ' + (state.tasks.length + 1) });
+  persist(); queue('tasks'); render();
+  const inputs = document.querySelectorAll('[data-rename]'); const last = inputs[inputs.length - 1]; if (last) { last.focus(); last.select(); }
+}
+function moveTask(id, dir) {
+  const i = state.tasks.findIndex((t) => t.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= state.tasks.length) return;
+  const a = state.tasks.slice(); [a[i], a[j]] = [a[j], a[i]]; state.tasks = a;
+  log('moved ' + id + (dir < 0 ? ' up' : ' down')); persist(); queue('tasks'); render();
+}
+function removeTask(id) {
+  if (state.tasks.length <= BASE_TASKS) return;
+  const t = state.tasks.find((x) => x.id === id); if (!t || !confirm('Remove "' + t.name + '"? Its past ticks stop counting.')) return;
+  state.tasks = state.tasks.filter((x) => x.id !== id); log('removed ' + id); persist(); queue('tasks'); render();
+}
 function toggleTask(box) {
   const id = box.dataset.task, d = box.dataset.day || ui.selected;
   if (!editable(d)) { box.checked = !box.checked; toast('This day is read-only'); return; }
@@ -551,6 +579,10 @@ function toggleTask(box) {
 }
 
 document.addEventListener('click', async (e) => {
+  const mv = e.target.closest('[data-move]'), dl = e.target.closest('[data-del-task]');
+  if (mv) { const [id, dir] = mv.dataset.move.split('|'); moveTask(id, Number(dir)); return; }
+  if (dl) { removeTask(dl.dataset.delTask); return; }
+  if (e.target.closest('#add-task')) { addTask(); return; }
   const nt = e.target.closest('[data-note-toggle]');
   if (nt) { e.preventDefault(); ui.note = ui.note === nt.dataset.noteToggle ? '' : nt.dataset.noteToggle; render(); return; }
   const pick = e.target.closest('[data-pick]');
