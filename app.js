@@ -12,7 +12,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 
 const CFG = window.APP_CONFIG || {};
 const API = String(CFG.API_URL || '').trim();
-const VERSION = '2026-12-05 · clean-6';
+const VERSION = '2026-12-05 · clean-7';
 const KEY = 'jus-daylog-v1';               // storage key: unchanged, so existing people keep their data
 const EDIT_DAYS = 7;                        // the server accepts edits for today and the 6 days before
 const MAX_TASKS = 30, BASE_TASKS = 10;   // stars are always counted out of 10 tasks; any extra tasks are bonus
@@ -114,11 +114,11 @@ async function api(action, data) {
 // Every local change gets a number. A server answer that was requested BEFORE a change never overwrites that change
 // (this is what used to make a ticked task jump back off).
 let rev = 0, edited = {};
-let syncing = false, syncTimer = null;
+let syncing = false, syncTimer = null, syncErr = '', lastOk = 0, savedDays = new Set(), verifyTries = 0;
 function setStatus() {
   const el = $('#sync'); if (!el) return;
   el.textContent = isDemo() ? 'Demo mode · this device only' : !state.token ? '' : !navigator.onLine ? (state.dirty.length ? 'Offline · will sync' : 'Offline')
-    : syncing || state.dirty.length ? 'Saving…' : 'Synced ✓';
+    : syncErr ? '⚠ Not saved to server' : syncing || state.dirty.length ? 'Saving…' : 'Synced ✓' + (lastOk ? ' ' + new Date(lastOk).toTimeString().slice(0, 5) : '');
 }
 function queue(item) {
   edited[item] = ++rev;
@@ -153,6 +153,7 @@ async function sync() {
     const payload = snapshot(), opsBefore = JSON.stringify(state.ops[key] || null);
     const r = await api(kind === 'day' ? 'saveDay' : kind === 'tasks' ? 'saveTasks' : 'saveSettings', payload);
     if (r.ok) {
+      if (kind === 'day') savedDays.add(key);
       log('saved ' + item + (kind === 'day' ? ' [' + payload.done.join(',') + ']' : ''));
       if (JSON.stringify(snapshot()) === JSON.stringify(payload) && JSON.stringify(state.ops[key] || null) === opsBefore) { state.dirty = state.dirty.filter((x) => x !== item); if (kind === 'day') delete state.ops[key]; }
       else retry = true;                                     // changed while saving: send again
@@ -161,6 +162,15 @@ async function sync() {
     else if (r.code === 'invalid') { log('REJECTED ' + item + ': ' + r.error); state.dirty = state.dirty.filter((x) => x !== item); if (kind === 'day') delete state.ops[key]; toast(r.error || 'Could not save a change'); refreshFromServer(true); }
     else { log('save failed ' + item + ': ' + (r.error || r.code)); retry = true; break; }  // network/server trouble: keep the queue and try later
   }
+  if (!retry && savedDays.size) {                                    // do not trust "ok": read the server back and compare
+    const g = await api('getState'), bad = [];
+    if (g.ok) { savedDays.forEach((d) => { if (state.dirty.includes('day:' + d)) return; const mine = doneIds(d), srv = (g.logs || {})[d] || []; if (mine.some((x) => !srv.includes(x))) bad.push(d); }); }
+    else if (g.code === 'auth') { /* handled on next call */ }
+    else bad.push('(could not read back)');
+    savedDays = new Set();
+    if (bad.length) { verifyTries++; syncErr = verifyTries >= 3 ? 'The server keeps an older copy of ' + bad.join(', ') : ''; log('VERIFY FAILED ' + bad.join(',') + ' (try ' + verifyTries + ')'); bad.forEach((d) => { if (d[0] !== '(' && !state.dirty.includes('day:' + d)) state.dirty.push('day:' + d); }); retry = true; }
+    else { verifyTries = 0; syncErr = ''; lastOk = Date.now(); log('verified on server'); }
+  } else if (!retry && !state.dirty.length && !syncErr) lastOk = lastOk || Date.now();
   syncing = false; persist(); setStatus();
   if (changedUi) render();
   if (retry || state.dirty.length) setTimeout(sync, 8000);
@@ -290,7 +300,7 @@ function wheelView() {
   return `<div class="top"><h2>Annual planner</h2><div class="cyclenav"><button class="btn secondary small" data-year="-1" aria-label="Previous year">‹</button> <b>${esc(cycleLabel())}</b> <button class="btn secondary small" data-year="1" aria-label="Next year">›</button></div></div>`
     + `<section class="card"><div class="wheel-wrap" id="zoomwrap"><div class="zoomlayer" id="zoomlayer" style="${W.zoomStyle()}">${W.svg({ logs: state.logs, tasks: state.tasks, today: T, start: startDate(), cycleYear: cycleYear(), startMonth: startMonth(), selected: ui.selected, label: cycleLabel() })}</div>`
     + `<div class="zoomctl"><button data-zoom="1" aria-label="Zoom in">+</button><button data-zoom="-1" aria-label="Zoom out">−</button><button data-zoom="0" aria-label="Reset zoom">⟲</button><button class="home" data-home="1" aria-label="Back to today" title="Back to today">⌂</button></div></div>${LEGEND}`
-    + '<p class="muted" style="text-align:center;font-size:12px;margin:6px 0 0">Each day is ${state.tasks.length} lines (outermost = task 1). Tap a day to open it. ⌂ returns to today.</p></section>'
+    + `<p class="muted" style="text-align:center;font-size:12px;margin:6px 0 0">Each day is ${state.tasks.length} lines (outermost = task 1). Tap a day to open it. ⌂ returns to today.</p></section>`
     + (other ? panel(ui.selected) : '')                               // a tapped day opens right under the wheel
     + `<div class="dashboard-top">${todayCard()}${overviewCard()}</div>` + summariesCard();
 }
@@ -370,7 +380,7 @@ function installCard() {
 function diagCard() {
   let lines = []; try { lines = JSON.parse(localStorage.getItem('jd-log') || '[]'); } catch (e) { /* ignore */ }
   return `<section class="card"><b>Diagnostics</b><p class="muted" style="font-size:12px;margin:4px 0">Version ${esc(VERSION)} · ${isDemo() ? 'demo' : state.dirty.length + ' change(s) waiting to sync'}</p>`
-    + `<details open><summary class="muted" style="font-size:13px">Recent activity</summary><pre id="log-pre" style="white-space:pre-wrap;font-size:11px;max-height:220px;overflow:auto">${esc(lines.slice(-25).join('\n') || 'Nothing yet')}</pre><button class="btn secondary small" id="copy-log">Copy</button></details></section>`;
+    + `<details open><summary class="muted" style="font-size:13px">Recent activity</summary><pre id="log-pre" style="white-space:pre-wrap;font-size:11px;max-height:220px;overflow:auto">${esc(lines.slice(-25).join('\n') || 'Nothing yet')}</pre><button class="btn secondary small" id="copy-log">Copy</button> <button class="btn secondary small" id="check-sync">Check sync now</button></details><p class="muted" id="check-out" style="font-size:12px"></p></section>`;
 }
 function settingsView() {
   const p = state.profile, r = p.reminders || { enabled: false, times: [] }, n = state.tasks.length, mode = modeOf(p.theme);
@@ -542,6 +552,20 @@ function setExtra(d, id, patch) {                                   // amount / 
   }
   log('note/amount ' + id + ' on ' + d); queue('day:' + d);
 }
+async function checkSync() {                                          // plain-English report: does the server hold what this phone shows?
+  const out = document.getElementById('check-out'), say = (t) => { if (out) out.textContent = t; log('check: ' + t); };
+  if (isDemo() || !state.token) { say('Sign in first.'); return; }
+  say('Checking…'); const g = await api('getState');
+  if (!g.ok) { say('Could not reach the server: ' + (g.error || g.code)); return; }
+  const from = addDays(today(), -13), diff = [];
+  for (let d = from; d <= today(); d = addDays(d, 1)) {
+    const mine = doneIds(d), srv = (g.logs || {})[d] || [];
+    if (mine.some((x) => !srv.includes(x))) diff.push(d + ': phone ' + mine.length + ' ticks, server ' + srv.length);
+  }
+  if (!diff.length) { syncErr = ''; verifyTries = 0; lastOk = Date.now(); setStatus(); say('OK. The server holds every tick shown here (last 14 days).'); return; }
+  diff.forEach((x) => { const d = x.slice(0, 10); if (!state.dirty.includes('day:' + d)) state.dirty.push('day:' + d); });
+  persist(); say('Server is missing ticks → ' + diff.join(' · ') + '. Sending them now…'); sync();
+}
 function usedTaskIds() {
   const used = new Set(state.tasks.map((t) => t.id));                // an id that ever had history is never reused, so old ticks do not come back
   Object.values(state.logs).forEach((a) => (a || []).forEach((x) => used.add(x)));
@@ -614,6 +638,7 @@ document.addEventListener('click', async (e) => {
     case 'leave-demo': state = freshState(); edited = {}; persist(); ui.authMode = 'register'; applyTheme('auto', false); render(true); break;
     case 'forgot': ui.authMode = 'reset'; ui.resetStep = 1; render(true); break;
     case 'save-settings': saveSettings(); break;
+    case 'check-sync': await checkSync(); break;
     case 'copy-log': { let t = ''; try { t = 'Jus Daylog ' + VERSION + '\n' + JSON.parse(localStorage.getItem('jd-log') || '[]').join('\n'); } catch (x) { /* ignore */ } try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (x) { toast('Could not copy'); } break; }
     case 'use-device-tz': state.profile.tz = deviceTz(); tCache.at = 0; queue('settings'); render(); break;
     case 'logout': { ui.authMode = 'login'; try { await sync(); await api('logout'); } catch (x) { /* ignore */ } state = freshState(); edited = {}; ui.friends = null; ui.matches = []; ui.tab = IS_DAYLOG ? 'daylog' : 'wheel'; persist(); applyTheme('auto', false); render(true); break; }
