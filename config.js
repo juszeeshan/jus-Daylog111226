@@ -3,7 +3,7 @@
 // (Apps Script > Deploy > Manage deployments > copy the "Web app" URL).
 // While API_URL is empty the app runs in DEMO mode: no login, data stays only on this device.
 window.APP_CONFIG = {
-  API_URL: "https://script.google.com/macros/s/AKfycbzFvuA4vn88rhCN1nJQMtPdbCKGpDmOm23Cb0ViK9IPRcedmEiZUEZr8XszMR3LtM07/exec",
+  API_URL: "https://script.google.com/macros/s/AKfycbwBiV1Xv352yu55mxtXB0eQlS7U0-gHagfSll--DHKb2SODUXFeU7R4GTseHLLs7qV1/exec",
   // Jus Daylog LITE only: the Web app URL of the NEW backend (Backend.gs). Leave empty to use API_URL above.
   LITE_API_URL: "",
   // Optional: "Continue with Google". Paste an OAuth Web client ID (see docs/BACKEND-SETUP.md, section Google sign-in). Leave empty to hide the button.
