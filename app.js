@@ -12,7 +12,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 
 const CFG = window.APP_CONFIG || {};
 const API = String(CFG.API_URL || '').trim();
-const VERSION = '2026-12-05 · clean-7';
+const VERSION = '2026-12-05 · clean-8';
 const KEY = 'jus-daylog-v1';               // storage key: unchanged, so existing people keep their data
 const EDIT_DAYS = 7;                        // the server accepts edits for today and the 6 days before
 const MAX_TASKS = 30, BASE_TASKS = 10;   // stars are always counted out of 10 tasks; any extra tasks are bonus
@@ -48,7 +48,7 @@ function loadState() {
 let state = loadState();
 // A small diagnostics log kept on this phone (Settings > Diagnostics). It helps find sync problems; it never leaves the device unless you copy it.
 function log(msg) {
-  try { const a = JSON.parse(localStorage.getItem('jd-log') || '[]'); a.push(new Date().toISOString().slice(5, 19).replace('T', ' ') + ' ' + msg); localStorage.setItem('jd-log', JSON.stringify(a.slice(-60)));
+  try { const a = JSON.parse(localStorage.getItem('jd-log') || '[]'); a.push((() => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); })() + ' ' + msg); localStorage.setItem('jd-log', JSON.stringify(a.slice(-60)));
     const pre = document.getElementById('log-pre'); if (pre) { pre.textContent = a.slice(-25).join('\n'); pre.scrollTop = pre.scrollHeight; }   // live: shows at once
   } catch (e) { /* ignore */ }
 }
